@@ -1,42 +1,62 @@
 name: build-and-push
 
-on:
-  push
-  # push:
-  #   branches:
-  #     - 'master'
+on: push
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ github.sha }}
 
 jobs:
-  docker:
-    runs-on: ubuntu-latest
+  build:
     strategy:
       matrix:
-        {
-          dir:
-            [
-              "debian-asdf-erlang-elixir-nodejs",
-              "debian-backup-postgresql-to-b2",
-              "ubuntu-asdf-erlang-elixir-nodejs",
-            ],
-        }
+        arch: [amd64, arm64]
+        targets:
+          - debian debian-ci debian-runtime
+          - debian-compat
+          - ubuntu
+          - debian-backup-postgresql-to-b2
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v3
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-      - name: Login to DockerHub
-        uses: docker/login-action@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Build and push
-        uses: docker/build-push-action@v5
+      - name: Build and push native images
+        env:
+          BUILD_ARCH: ${{ matrix.arch }}
+          TARGETS: ${{ matrix.targets }}
+        shell: bash
+        run: |
+          read -ra targets <<< "$TARGETS"
+          docker buildx bake --push "${targets[@]}"
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          context: "{{defaultContext}}:${{ matrix.dir }}"
-          platforms: linux/amd64,linux/arm64 #,linux/arm64 - disabled for now, JIT support makes it crash during build :x
-          push: true
-          cache-from: type=registry,ref=vivakit/${{ matrix.dir }}:buildcache
-          cache-to: type=registry,ref=vivakit/${{ matrix.dir }}:buildcache,mode=max
-          tags: vivakit/${{ matrix.dir }}:${{ github.sha }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publish multi-platform manifests
+        shell: bash
+        run: |
+          docker buildx bake --print | jq -er '.target[].tags[]' | while read -r tag; do
+            docker buildx imagetools create --tag "$tag" "$tag-amd64" "$tag-arm64"
+          done

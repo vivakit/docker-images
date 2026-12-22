@@ -1,6 +1,7 @@
-# Docker Images
-Various docker images, mostly for running Elixir / Phoenix apps:
-- Erlang
-- Elixir
-- NodeJS
-- Python
+Docker images
+=============
+
+```sh
+docker buildx bake --print
+make build-all
+```
