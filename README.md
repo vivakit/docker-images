@@ -2,6 +2,8 @@ Docker images
 =============
 
 ```sh
-docker buildx bake --print
+make build-debian-ci
+make build-debian-runtime
+make build-debian-backup-postgresql-to-b2
 make build-all
 ```

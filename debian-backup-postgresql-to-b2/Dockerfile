@@ -17,7 +17,7 @@ RUN python -m pip install --no-cache-dir --upgrade pip==26.3.1 \
    && python -m pip check
 
 WORKDIR /app
-COPY --chmod=0755 backup.sh ./backup.sh
+COPY --chmod=0755 debian-backup-postgresql-to-b2/backup.sh ./backup.sh
 RUN useradd --create-home --user-group backupjob
 USER backupjob
 RUN b2 account authorize --help >/dev/null \

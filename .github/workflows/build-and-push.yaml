@@ -5,19 +5,12 @@ on: push
 permissions:
   contents: read
 
-env:
-  VERSION: ${{ github.sha }}
-
 jobs:
   build:
     strategy:
       matrix:
+        image: [debian-ci, debian-runtime, debian-backup-postgresql-to-b2]
         arch: [amd64, arm64]
-        targets:
-          - debian debian-ci debian-runtime
-          - debian-compat
-          - ubuntu
-          - debian-backup-postgresql-to-b2
         include:
           - arch: amd64
             runner: ubuntu-24.04
@@ -33,14 +26,26 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Build and push native images
-        env:
-          BUILD_ARCH: ${{ matrix.arch }}
-          TARGETS: ${{ matrix.targets }}
-        shell: bash
+      - id: image
         run: |
-          read -ra targets <<< "$TARGETS"
-          docker buildx bake --push "${targets[@]}"
+          tag=$(make tag-${{ matrix.image }})
+          echo "repository=${tag%:*}" >> "$GITHUB_OUTPUT"
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: ${{ matrix.image }}/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          pull: true
+          outputs: type=image,name=${{ steps.image.outputs.repository }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }},mode=max
+      - run: echo "${{ steps.build.outputs.digest }}" > ${{ matrix.image }}-${{ matrix.arch }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: digest-${{ matrix.image }}-${{ matrix.arch }}
+          path: ${{ matrix.image }}-${{ matrix.arch }}
+          retention-days: 1
 
   publish:
     needs: build
@@ -54,9 +59,16 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Publish multi-platform manifests
-        shell: bash
-        run: |
-          docker buildx bake --print | jq -er '.target[].tags[]' | while read -r tag; do
-            docker buildx imagetools create --tag "$tag" "$tag-amd64" "$tag-arm64"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - run: |
+          for file in digests/*-amd64; do
+            image=$(basename --suffix=-amd64 "$file")
+            tag=$(make tag-"$image")
+            docker buildx imagetools create --tag "$tag" \
+              "${tag%:*}@$(cat "digests/$image-amd64")" \
+              "${tag%:*}@$(cat "digests/$image-arm64")"
           done
