@@ -1,6 +1,9 @@
-# Docker Images
-Various docker images, mostly for running Elixir / Phoenix apps:
-- Erlang
-- Elixir
-- NodeJS
-- Python
+Docker images
+=============
+
+```sh
+make build-debian-ci
+make build-debian-runtime
+make build-debian-backup-postgresql-to-b2
+make build-all
+```

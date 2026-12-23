@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 set -eo pipefail
-set -o pipefail
+umask 077
 
 if [ -z "${B2_APPLICATION_KEY_ID}" ]; then
   echo "You need to set the B2_APPLICATION_KEY_ID environment variable."
@@ -48,19 +48,24 @@ if [ -z "${POSTGRES_PASSWORD}" ]; then
   exit 1
 fi
 
-export PGPASSWORD=$POSTGRES_PASSWORD
-POSTGRES_HOST_OPTS="-h $POSTGRES_HOST -p $POSTGRES_PORT -U $POSTGRES_USER $POSTGRES_EXTRA_OPTS"
+workdir=$(mktemp -d)
+trap 'rm -rf "$workdir"' EXIT
+export B2_ACCOUNT_INFO="$workdir/b2-account.sqlite"
+read -r -a extra_opts <<< "${POSTGRES_EXTRA_OPTS:-}"
 
 echo "Creating dump of ${POSTGRES_DATABASE} database from ${POSTGRES_HOST}..."
 
-pg_dump $POSTGRES_HOST_OPTS $POSTGRES_DATABASE | gzip > dump.sql.gz
+PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h "$POSTGRES_HOST" -p "$POSTGRES_PORT" \
+  -U "$POSTGRES_USER" "${extra_opts[@]}" -- "$POSTGRES_DATABASE" | gzip > "$workdir/dump.sql.gz"
+unset POSTGRES_PASSWORD
 
 echo "Authenticating to b2..."
 
-b2 account authorize "${B2_APPLICATION_KEY_ID}" "${B2_APPLICATION_KEY}"
+b2 account authorize
 
 echo "Uploading dump to $B2_BUCKET"
 
-b2 file upload ${B2_BUCKET} ./dump.sql.gz ${B2_PREFIX}/${POSTGRES_DATABASE}_$(date +"%Y-%m-%dT%H-%M-%SZ").sql.gz || exit 2
+b2 file upload "$B2_BUCKET" "$workdir/dump.sql.gz" \
+  "${B2_PREFIX}/${POSTGRES_DATABASE}_$(date -u +"%Y-%m-%dT%H-%M-%SZ").sql.gz" || exit 2
 
 echo "SQL backup uploaded successfully"
